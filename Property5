@@ -1,0 +1,1141 @@
+"use client";
+import React, { useState, useEffect, useMemo, Suspense, useRef } from "react";
+import Link from "next/link";
+import GoogleMapComponent from "../common/GoogleMapComponent";
+import DropdownSelect from "../common/DropdownSelect";
+import SearchForm from "../common/SearchForm";
+import PropertyOverlay from "../home/PropertyOverlay";
+import { useRouter, useSearchParams } from "next/navigation";
+import Footer2 from "../footers/Footer2";
+import Footer1 from "../footers/Footer1";
+import { useAllProperties, usePropertiesWithFilters } from "@/hooks/useProperties";
+import { useCategories, usePropertyTypesByCategory } from "@/hooks/useCategories";
+import { useBHK } from "@/hooks/useBHK";
+import { getPropertyImage, getDeveloperLogo } from "@/utils/imageUtils";
+import { usePathname } from 'next/navigation';
+import Cities from "../home/Cities";
+
+function SearchParamsHandler({ city, purpose, area, onSearchLocationChange, onPropertyTypeChange, onCityFilterChange, onSubCategoryChange, onBHKChange, onStatusChange }) {
+  const searchParams = useSearchParams();
+  
+  const routeKeywords = [
+    'property-half-map-list', 'properties', 'buy', 'plot', 'plots', 'rent', 'sell',
+    'residential', 'commercial', 'all', 'list', 'map', 'grid', 'search'
+  ];
+  
+  const isValidSearchLocation = (term) => {
+    if (!term || typeof term !== 'string') return false;
+    const cleanTerm = term.toLowerCase().trim();
+    return !routeKeywords.includes(cleanTerm) && cleanTerm.length > 0;
+  };
+  
+  useEffect(() => {
+    const searchQuery = searchParams.get('search');
+    if (searchQuery && isValidSearchLocation(searchQuery)) {
+      const decodedSearchQuery = decodeURIComponent(searchQuery);
+      onSearchLocationChange(decodedSearchQuery);
+    } else if (area && isValidSearchLocation(area)) {
+      const decodedArea = decodeURIComponent(area).replace(/-/g, ' ');
+      onSearchLocationChange(decodedArea);
+    } else {
+      onSearchLocationChange("");
+    }
+    
+    const propertyTypeFromUrl = searchParams.get('propertyType');
+    if (propertyTypeFromUrl && onPropertyTypeChange) {
+      onPropertyTypeChange(propertyTypeFromUrl);
+    }
+    
+    const subCategoryFromUrl = searchParams.get('subCategory');
+    if (subCategoryFromUrl && onSubCategoryChange) {
+      onSubCategoryChange(decodeURIComponent(subCategoryFromUrl));
+    }
+    
+    const bhkFromUrl = searchParams.get('bhk');
+    if (bhkFromUrl && onBHKChange) {
+      onBHKChange(decodeURIComponent(bhkFromUrl));
+    }
+    
+    const statusFromUrl = searchParams.get('status');
+    if (statusFromUrl && onStatusChange) {
+      onStatusChange(decodeURIComponent(statusFromUrl));
+    }
+    
+    const cityFromUrl = searchParams.get('city');
+    if (cityFromUrl && onCityFilterChange) {
+      onCityFilterChange(cityFromUrl);
+    }
+    
+  }, [city, purpose, area, searchParams, onSearchLocationChange, onPropertyTypeChange, onCityFilterChange, onSubCategoryChange, onBHKChange, onStatusChange]);
+  
+  return null; 
+}
+
+function Properties5Inner({ 
+  city, 
+  purpose, 
+  area, 
+  initialSearchLocation = "", 
+  initialPropertyType = "Property Type", 
+  initialCityFilter = "",
+  initialSubCategory = "",
+  initialSelectedBHK = "",
+  initialPropertyStatus = ""
+}) {
+  const url = usePathname();
+  const parts = url.split("/"); 
+  const cities = parts[1]; 
+  const [activeView, setActiveView] = useState("map");
+  const [mapFilteredProperties, setMapFilteredProperties] = useState([]);
+  const [propertyType, setPropertyType] = useState(initialPropertyType);
+  const [subCategory, setSubCategory] = useState(initialSubCategory);
+  const [propertyStatus, setPropertyStatus] = useState(initialPropertyStatus);
+  const [selectedBHK, setSelectedBHK] = useState(initialSelectedBHK);
+  const [sortBy, setSortBy] = useState("Sort by (Default)");
+  
+  const [currentPage, setCurrentPage] = useState(1);
+  const [propertiesPerPage] = useState(16); 
+  
+  const [selectedProperty, setSelectedProperty] = useState(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  
+  const [searchLocation, setSearchLocation] = useState(initialSearchLocation);
+  const [cityFilter, setCityFilter] = useState(initialCityFilter);
+  const [minPrice, setMinPrice] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [minSize, setMinSize] = useState("");
+  const [maxSize, setMaxSize] = useState("");
+  
+  const handlePriceChange = ({ minPrice: newMinPrice, maxPrice: newMaxPrice }) => {
+    setMinPrice(newMinPrice.toString());
+    setMaxPrice(newMaxPrice.toString());
+    setCurrentPage(1); 
+  };
+  
+  const handleSizeChange = ({ minSize: newMinSize, maxSize: newMaxSize }) => {
+    setMinSize(newMinSize.toString());
+    setMaxSize(newMaxSize.toString());
+    setCurrentPage(1); 
+  };
+  
+  const [bedrooms, setBedrooms] = useState("");
+  const [bathrooms, setBathrooms] = useState("");
+  
+  const { data: categoriesData, isLoading: categoriesLoading, error: categoriesError } = useCategories();
+  
+  const currentCategoryId = useMemo(() => {
+    if (!categoriesData || propertyType === "Property Type") {
+      return null;
+    }
+    
+    const dataArray = categoriesData.data || categoriesData;
+    if (!Array.isArray(dataArray)) {
+      return null;
+    }
+    
+    const category = dataArray.find(cat => 
+      (cat.CategoryName || cat.name) === propertyType
+    );
+    
+    
+    const categoryId = category?.CategoryId || category?.id || null;
+    return categoryId;
+  }, [categoriesData, propertyType]);
+  
+  const { 
+    data: propertyTypesData, 
+    isLoading: propertyTypesLoading, 
+    error: propertyTypesError 
+  } = usePropertyTypesByCategory(currentCategoryId);
+  
+  const { data: bhkData, isLoading: bhkLoading, error: bhkError } = useBHK();
+  
+  const [displayedProperties, setDisplayedProperties] = useState([]);
+  
+  const [mapFilterMessage, setMapFilterMessage] = useState("");
+  
+  const filters = useMemo(() => {
+    const filterObj = {};
+    
+    if (area) {
+      filterObj.area = decodeURIComponent(area).replace(/-/g, ' ').trim();
+    }
+    
+    if (searchLocation.trim()) {
+      filterObj.searchText = searchLocation.trim();
+    }
+    
+    if (cityFilter && cityFilter.trim()) {
+      filterObj.city = cityFilter.trim();
+    }
+    
+    if (propertyType && propertyType !== "Property Type") {
+      filterObj.categoryName = propertyType;
+    }
+    
+    if (subCategory && subCategory !== "Sub Category") {
+      filterObj.propertyType = subCategory;
+      filterObj.subCategoryName = subCategory;
+      filterObj.subcategory = subCategory;
+    }
+    
+    if (bedrooms && bedrooms !== "Bedrooms") {
+      filterObj.bedrooms = bedrooms;
+    }
+    
+    if (bathrooms && bathrooms !== "Bathrooms") {
+      filterObj.bathrooms = bathrooms;
+    }
+    
+    if (minPrice && minPrice.trim()) {
+      filterObj.minPrice = parseInt(minPrice.replace(/[^0-9]/g, ''));
+    }
+    if (maxPrice && maxPrice.trim()) {
+      filterObj.maxPrice = parseInt(maxPrice.replace(/[^0-9]/g, ''));
+    }
+    
+    if (minSize && minSize.trim()) {
+      filterObj.minSize = parseInt(minSize.replace(/[^0-9]/g, ''));
+    }
+    if (maxSize && maxSize.trim()) {
+      filterObj.maxSize = parseInt(maxSize.replace(/[^0-9]/g, ''));
+    }
+    
+    if (selectedBHK && selectedBHK !== "BHK Types") {
+      const bhkNumeric = selectedBHK.toString().replace(/[^0-9]/g, '');
+      if (bhkNumeric) {
+        filterObj.bhkType = parseInt(bhkNumeric, 10);
+      }
+    }
+    
+    if (propertyStatus && propertyStatus !== "Status") {
+      filterObj.propertyStatus = propertyStatus;
+    }
+    
+    return filterObj;
+  }, [area, city, purpose, searchLocation, cityFilter, propertyType, subCategory, bedrooms, bathrooms, minPrice, maxPrice, minSize, maxSize, selectedBHK, propertyStatus]);
+  
+  const hasFilters = Object.keys(filters).length > 0;
+  
+  const { 
+    data: filteredResponse, 
+    isLoading: isFilteredLoading, 
+    error: filteredError 
+  } = usePropertiesWithFilters(filters, { enabled: hasFilters });
+  
+  const { 
+    data: allPropertiesResponse, 
+    isLoading: isAllLoading, 
+    error: allError 
+  } = useAllProperties({ enabled: !hasFilters });
+  
+  const propertiesResponse = hasFilters ? filteredResponse : allPropertiesResponse;
+  const isLoading = hasFilters ? isFilteredLoading : isAllLoading;
+  const error = hasFilters ? filteredError : allError;
+  
+  const properties = useMemo(() => {
+    const apiData = propertiesResponse?.data || propertiesResponse || [];
+    let filteredProperties = [...(Array.isArray(apiData) ? apiData : [])];  
+    if (subCategory && subCategory !== "Sub Category") {
+      const beforeSubCatFilter = filteredProperties.length;
+      filteredProperties = filteredProperties.filter(property => {
+        const propertySubCategory = 
+          property.subcategory?.SubCategoryName ||
+          property.SubCategory?.SubCategoryName ||
+          property.SubCategoryName ||
+          property.PropertyType ||
+          '';
+        
+        const matches = propertySubCategory.toLowerCase() === subCategory.toLowerCase(); 
+        return matches;
+      });
+    }
+    
+    if (selectedBHK && selectedBHK !== "BHK Types") {
+      const bhkNumeric = parseInt(selectedBHK.toString().replace(/[^0-9]/g, ''), 10);
+      if (bhkNumeric) {
+        const beforeFilter = filteredProperties.length;
+        filteredProperties = filteredProperties.filter(property => {
+          const propertyBHK = property.PropertyBHK;
+          const matches = propertyBHK === bhkNumeric;
+          return matches;
+        });
+      }
+    }
+    
+    let sortedProperties = [...filteredProperties];
+    
+    if (sortBy === "Price - Low to High") {
+      sortedProperties.sort((a, b) => (a.MinPrice || 0) - (b.MinPrice || 0));
+    } else if (sortBy === "Price - High to Low") {
+      sortedProperties.sort((a, b) => (b.MaxPrice || 0) - (a.MaxPrice || 0));
+    } else {
+      sortedProperties.sort((a, b) => (b.PropertyId || 0) - (a.PropertyId || 0));
+    }
+    return sortedProperties;
+  }, [propertiesResponse, sortBy, hasFilters, filters, selectedBHK, subCategory]);
+
+  const totalProperties = properties.length;
+  const totalPages = Math.ceil(totalProperties / propertiesPerPage);
+  const startIndex = (currentPage - 1) * propertiesPerPage;
+  const endIndex = startIndex + propertiesPerPage;
+  const currentPageProperties = properties.slice(startIndex, endIndex);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [propertyType, subCategory, selectedBHK, propertyStatus, searchLocation, cityFilter, minPrice, maxPrice, minSize, maxSize]);
+
+  const router = useRouter();
+
+  const updateURL = useMemo(() => {
+    return (newFilters = {}) => {
+      const currentPath = window.location.pathname;
+      const params = new URLSearchParams();
+      
+      const filters = {
+        propertyType: propertyType !== "Property Type" ? propertyType : null,
+        subCategory: subCategory !== "Sub Category" ? subCategory : null,
+        bhk: selectedBHK !== "BHK Types" ? selectedBHK : null,
+        status: propertyStatus !== "Status" ? propertyStatus : null,
+        search: searchLocation.trim() || null,
+        city: cityFilter || null,
+        page: currentPage > 1 ? currentPage : null,
+        view: activeView !== "map" ? activeView : null,
+        ...newFilters 
+      };
+      
+      Object.entries(filters).forEach(([key, value]) => {
+        if (value && value.trim && value.trim()) {
+          params.set(key, encodeURIComponent(value));
+        } else if (value && !value.trim) {
+          params.set(key, value);
+        }
+      });
+      
+      const newURL = params.toString() ? `${currentPath}?${params.toString()}` : currentPath;
+      
+      window.history.replaceState({}, '', newURL);
+    };
+  }, [propertyType, subCategory, selectedBHK, propertyStatus, searchLocation, cityFilter, currentPage, activeView]);
+
+  useEffect(() => {
+    if (initialSearchLocation !== searchLocation) {
+      setSearchLocation(initialSearchLocation);
+    }
+  }, [initialSearchLocation]);
+  
+  useEffect(() => {
+    if (initialPropertyType !== propertyType && initialPropertyType !== "Property Type") {
+      setPropertyType(initialPropertyType);
+    }
+  }, [initialPropertyType]);
+  
+  useEffect(() => {
+    if (initialCityFilter !== cityFilter) {
+      setCityFilter(initialCityFilter);
+    }
+  }, [initialCityFilter]);
+  
+  useEffect(() => {
+    updateURL();
+  }, [propertyType, subCategory, selectedBHK, propertyStatus, searchLocation, cityFilter, currentPage, activeView, updateURL]);
+  
+  const formatPrice = (minPrice, maxPrice) => {
+    const formatPriceInCrores = (price) => {
+      if (price >= 10000000) { 
+        const crores = (price / 10000000).toFixed(2);
+        return `${crores} CR`;
+      } else if (price >= 100000) { 
+        const lakhs = (price / 100000).toFixed(2);
+        return `${lakhs} L`;
+      } else {
+        return `₹${price.toLocaleString()}`;
+      }
+    };
+
+    if (minPrice && maxPrice) {
+      return `${formatPriceInCrores(minPrice)} - ${formatPriceInCrores(maxPrice)}`;
+    } else if (minPrice) {
+      return formatPriceInCrores(minPrice);
+    } else if (maxPrice) {
+      return formatPriceInCrores(maxPrice);
+    }
+    return 'Price on request';
+  };
+
+  const formatArea = (minSqFt, maxSqFt) => {
+    const formatNumber = (num) => Number(num).toString().replace(/\.0+$/, '');
+    if (minSqFt && maxSqFt) {
+      return `${formatNumber(minSqFt)} - ${formatNumber(maxSqFt)}`;
+    } else if (minSqFt) {
+      return `${formatNumber(minSqFt)}`;
+    } else if (maxSqFt) {
+      return `${formatNumber(maxSqFt)}`;
+    }
+    return 'Area on request';
+  };
+
+  const categoryOptions = useMemo(() => {
+    if (!categoriesData || categoriesLoading || categoriesError) {
+      return ["Property Type", "Residential", "Commercial", "Plot"];
+    }
+    
+    const dataArray = categoriesData.data || categoriesData;
+    const categories = Array.isArray(dataArray) ? dataArray : [];    
+    const options = ["Property Type", ...categories.map(cat => cat.CategoryName || cat.name)];
+    
+    return options;
+  }, [categoriesData, categoriesLoading, categoriesError]);
+  
+  const propertyTypeOptions = useMemo(() => {
+    if (!propertyTypesData || propertyTypesLoading || propertyTypesError || !currentCategoryId) {
+      const fallbackOptions = {
+        "Residential": ["Sub Category", "Apartment", "Villa", "Studio"],
+        "Commercial": ["Sub Category", "Office Space", "Shop / Showroom", "WareHouse", "Industrial Building"],
+        "Plot": ["Sub Category", "Commercial Plot", "Residential Plot", "Agricultural Land"]
+      };
+      return fallbackOptions[propertyType] || ["Sub Category"];
+    }
+    
+    const dataArray = propertyTypesData.data || propertyTypesData;
+    const propertyTypes = Array.isArray(dataArray) ? dataArray : [];    
+    const options = ["Sub Category", ...propertyTypes.map(type => type.SubCategoryName || type.name)];
+    
+    return options;
+  }, [propertyTypesData, propertyTypesLoading, propertyTypesError, currentCategoryId, propertyType]);
+  
+  const bhkOptions = useMemo(() => {
+    if (!bhkData || bhkLoading || bhkError) {
+      return ["BHK Types", "1 BHK", "2 BHK", "3 BHK", "4 BHK", "5 BHK", "6+ BHK"];
+    }
+    
+    const dataArray = bhkData.data || bhkData;
+    const bhkTypes = Array.isArray(dataArray) ? dataArray : [];
+  
+    const options = ["BHK Types", ...bhkTypes.map(bhk => {
+      const bhkValue = bhk.BHKName || bhk.BHKType || bhk.name || bhk;
+      return bhkValue.toString().includes('BHK') ? bhkValue : `${bhkValue} BHK`;
+    })];
+    
+    return options;
+  }, [bhkData, bhkLoading, bhkError]);
+  
+const handleMapFilterChange = (filteredProperties) => {
+    if (activeView !== "map") return;
+    
+    setMapFilteredProperties(filteredProperties);
+    
+    if (filteredProperties.length === 0) {
+      setMapFilterMessage("No properties found in this area");
+    } else {
+      const message = `${filteredProperties.length} Properties Found`;
+      setMapFilterMessage(message);
+    }
+    
+    setCurrentPage(1);
+  };
+  
+  useEffect(() => {
+    if (activeView === "list") {
+      setDisplayedProperties(properties);
+      setMapFilterMessage("");
+    } else {
+      // In map view, we show either the map-filtered properties or all properties
+      if (mapFilteredProperties.length > 0) {
+        setDisplayedProperties(mapFilteredProperties);
+      } else {
+        setDisplayedProperties(properties);
+        setMapFilterMessage("");
+      }
+    }
+  }, [properties, activeView, mapFilteredProperties]);
+  
+  // const hasActiveMapFilter = displayedProperties.length > 0 && displayedProperties !== properties;
+    const hasActiveMapFilter = activeView === "map" && displayedProperties.length > 0 && displayedProperties !== properties;
+  const propertiesToShow = hasActiveMapFilter ? 
+    displayedProperties.slice(startIndex, endIndex) : 
+    currentPageProperties;
+  
+  const activePropertiesCount = hasActiveMapFilter ? displayedProperties.length : totalProperties;
+  const activeTotalPages = hasActiveMapFilter ? 
+    Math.ceil(displayedProperties.length / propertiesPerPage) : 
+    totalPages;
+  
+  const handlePropertyTypeChange = (selected) => {
+    setPropertyType(selected);
+    setSubCategory("");
+    setSelectedBHK("");
+  };
+  
+  const handleBHKChange = (selected) => {
+    setSelectedBHK(selected);
+  };
+
+  const handlePageChange = (pageNumber) => {
+    if (pageNumber >= 1 && pageNumber <= activeTotalPages) {
+      setCurrentPage(pageNumber);
+      document.querySelector('.content-right')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const getPageNumbers = () => {
+    const pageNumbers = [];
+    const maxVisiblePages = 5;
+    
+    if (activeTotalPages <= maxVisiblePages) {
+      for (let i = 1; i <= activeTotalPages; i++) {
+        pageNumbers.push(i);
+      }
+    } else {
+      if (currentPage <= 3) {
+        for (let i = 1; i <= 4; i++) {
+          pageNumbers.push(i);
+        }
+        pageNumbers.push('...');
+        pageNumbers.push(activeTotalPages);
+      } else if (currentPage >= activeTotalPages - 2) {
+        pageNumbers.push(1);
+        pageNumbers.push('...');
+        for (let i = activeTotalPages - 3; i <= activeTotalPages; i++) {
+          pageNumbers.push(i);
+        }
+      } else {
+        pageNumbers.push(1);
+        pageNumbers.push('...');
+        for (let i = currentPage - 1; i <= currentPage + 1; i++) {
+          pageNumbers.push(i);
+        }
+        pageNumbers.push('...');
+        pageNumbers.push(activeTotalPages);
+      }
+    }
+    
+    return pageNumbers;
+  };
+
+  return (
+    <>
+      <section className="search-area">
+        <div className="tf-container-2">
+          <div className="wg-filter topfilter relative style-3">
+            <div className="form-title style-2 display-inline-flex">
+              <form className="csm-width-form" onSubmit={(e) => {
+                e.preventDefault();
+              }}>
+                <fieldset>
+                  <input
+                    type="text"
+                    placeholder="Place, neighborhood, school or agent..."
+                    value={searchLocation}
+                    onChange={(e) => setSearchLocation(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                      }
+                    }}
+                  />
+                </fieldset>
+              </form>
+
+              <DropdownSelect
+                selectedValue={propertyType}
+                options={categoryOptions}
+                onChange={handlePropertyTypeChange}
+              />
+              
+              {propertyType !== "Property Type" && (
+                <DropdownSelect
+                  selectedValue={subCategory}
+                  options={propertyTypeOptions}
+                  onChange={(selected) => {
+                    setSubCategory(selected);
+                  }}
+                  disabled={propertyTypesLoading}
+                />
+              )}
+              
+              {propertyType === "Residential" && (
+                <DropdownSelect
+                  selectedValue={selectedBHK}
+                  options={bhkOptions}
+                  onChange={handleBHKChange}
+                  disabled={bhkLoading}
+                />
+              )}
+              
+              <DropdownSelect
+                selectedValue={propertyStatus}
+                options={[
+                  "Status",
+                  "Ready to Occupy",
+                  "Under Construction"
+                ]}
+                onChange={(selected) => {
+                  setPropertyStatus(selected);
+                }}
+              />
+              
+              <div className="wrap-btn">
+                <div className="btn-filter show-form searchFormToggler">
+                  <div className="icons">
+                    <svg
+                      width={24}
+                      height={24}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        d="M21 4H14"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M10 4H3"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M21 12H12"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M8 12H3"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M21 20H16"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M12 20H3"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M14 2V6"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M8 10V14"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M16 18V22"
+                        stroke="#DD3333"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                </div>
+                <button 
+                  type="button"
+                  className="tf-btn bg-color-primary fw-6 pd-10"
+                  onClick={() => {
+                  }}
+                >
+                  Search <i className="icon-MagnifyingGlass fw-6" />
+                </button>
+              </div>
+              <SearchForm onPriceChange={handlePriceChange} onSizeChange={handleSizeChange} />
+            </div>
+          </div>
+        </div>
+      </section>
+   
+      <section className={`section-property-map ${activeView === "map" ? "list pt-2" : "grid-only pt-2"}`}>     
+       
+        {activeView === "map" && (
+          <div className="wrap-map">
+            {/* Map Column - Left Side */}
+            <div
+              id="map"
+              className="row-height"
+              data-map-zoom={16}
+              data-map-scroll="true"
+            >
+              <GoogleMapComponent 
+                zoom={10} 
+                projects={properties || []} 
+                enableDraw={true} 
+                onFilterChange={handleMapFilterChange}
+              />
+            </div>
+          </div>
+        )}       
+       
+        <div className={`${activeView === "map" ? "content-right" : "tf-container-2"}`} >
+          <div className="box-title">
+            <button onClick={() => {            
+              router.push('/');
+            }} className="go-back-btn">
+              <i className="icon-arrow-left-1"></i> Back to Search
+            </button>
+            
+            <div className="group-layout">
+               <ul className="nav-tab-filter group-layout" role="tablist" style={{ justifyContent: 'center', marginBottom: 0 }}>
+            <li className="nav-tab-item" role="presentation">
+              <a
+                className={`btn-layout grid nav-link-item ${activeView === "map" ? "active" : ""}`}
+                onClick={() => setActiveView("map")}
+                
+              >
+                <svg
+            width={25}
+            height={25}
+            viewBox="0 0 25 25"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M5.04883 6.40508C5.04883 5.6222 5.67272 5 6.41981 5C7.16686 5 7.7908 5.62221 7.7908 6.40508C7.7908 7.18801 7.16722 7.8101 6.41981 7.8101C5.67241 7.8101 5.04883 7.18801 5.04883 6.40508Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M11.1045 6.40508C11.1045 5.62221 11.7284 5 12.4755 5C13.2229 5 13.8466 5.6222 13.8466 6.40508C13.8466 7.18789 13.2227 7.8101 12.4755 7.8101C11.7284 7.8101 11.1045 7.18794 11.1045 6.40508Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M19.9998 6.40514C19.9998 7.18797 19.3757 7.81016 18.6288 7.81016C17.8818 7.81016 17.2578 7.18794 17.2578 6.40508C17.2578 5.62211 17.8813 5 18.6288 5C19.3763 5 19.9998 5.62215 19.9998 6.40514Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M7.74249 12.5097C7.74249 13.2926 7.11849 13.9147 6.37133 13.9147C5.62411 13.9147 5 13.2926 5 12.5097C5 11.7267 5.62419 11.1044 6.37133 11.1044C7.11842 11.1044 7.74249 11.7266 7.74249 12.5097Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M13.7976 12.5097C13.7976 13.2927 13.1736 13.9147 12.4266 13.9147C11.6795 13.9147 11.0557 13.2927 11.0557 12.5097C11.0557 11.7265 11.6793 11.1044 12.4266 11.1044C13.1741 11.1044 13.7976 11.7265 13.7976 12.5097Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M19.9516 12.5097C19.9516 13.2927 19.328 13.9147 18.5807 13.9147C17.8329 13.9147 17.209 13.2925 17.209 12.5097C17.209 11.7268 17.8332 11.1044 18.5807 11.1044C19.3279 11.1044 19.9516 11.7265 19.9516 12.5097Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M5.04297 18.5947C5.04297 17.8118 5.66709 17.1896 6.4143 17.1896C7.16137 17.1896 7.78523 17.8116 7.78523 18.5947C7.78523 19.3778 7.16139 19.9997 6.4143 19.9997C5.66714 19.9997 5.04297 19.3773 5.04297 18.5947Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M11.0986 18.5947C11.0986 17.8118 11.7227 17.1896 12.47 17.1896C13.2169 17.1896 13.8409 17.8117 13.8409 18.5947C13.8409 19.3778 13.2169 19.9997 12.47 19.9997C11.7225 19.9997 11.0986 19.3774 11.0986 18.5947Z"
+              stroke="#8E8E93"
+            />
+            <path
+              d="M17.252 18.5947C17.252 17.8117 17.876 17.1896 18.6229 17.1896C19.3699 17.1896 19.9939 17.8117 19.9939 18.5947C19.9939 19.3778 19.3702 19.9997 18.6229 19.9997C17.876 19.9997 17.252 19.3774 17.252 18.5947Z"
+              stroke="#8E8E93"
+            />
+          </svg>
+              </a>
+            </li>
+            <li className="nav-tab-item" role="presentation">
+              <a
+                className={`nav-link-item btn-layout list ${activeView === "list" ? "active" : ""}`}
+                onClick={() => setActiveView("list")}
+                
+              >
+                <svg
+            width={25}
+            height={25}
+            viewBox="0 0 25 25"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <path
+              d="M19.7016 18.3317H9.00246C8.5615 18.3317 8.2041 17.9743 8.2041 17.5333C8.2041 17.0923 8.5615 16.7349 9.00246 16.7349H19.7013C20.1423 16.7349 20.4997 17.0923 20.4997 17.5333C20.4997 17.9743 20.1426 18.3317 19.7016 18.3317Z"
+              fill="#8E8E93"
+            />
+            <path
+              d="M19.7016 13.3203H9.00246C8.5615 13.3203 8.2041 12.9629 8.2041 12.5219C8.2041 12.081 8.5615 11.7236 9.00246 11.7236H19.7013C20.1423 11.7236 20.4997 12.081 20.4997 12.5219C20.5 12.9629 20.1426 13.3203 19.7016 13.3203Z"
+              fill="#8E8E93"
+            />
+            <path
+              d="M19.7016 8.30919H9.00246C8.5615 8.30919 8.2041 7.95179 8.2041 7.51083C8.2041 7.06986 8.5615 6.71246 9.00246 6.71246H19.7013C20.1423 6.71246 20.4997 7.06986 20.4997 7.51083C20.4997 7.95179 20.1426 8.30919 19.7016 8.30919Z"
+              fill="#8E8E93"
+            />
+            <path
+              d="M5.5722 8.64465C6.16436 8.64465 6.6444 8.16461 6.6444 7.57245C6.6444 6.98029 6.16436 6.50024 5.5722 6.50024C4.98004 6.50024 4.5 6.98029 4.5 7.57245C4.5 8.16461 4.98004 8.64465 5.5722 8.64465Z"
+              fill="#8E8E93"
+            />
+            <path
+              d="M5.5722 13.5942C6.16436 13.5942 6.6444 13.1141 6.6444 12.522C6.6444 11.9298 6.16436 11.4498 5.5722 11.4498C4.98004 11.4498 4.5 11.9298 4.5 12.522C4.5 13.1141 4.98004 13.5942 5.5722 13.5942Z"
+              fill="#8E8E93"
+            />
+            <path
+              d="M5.5722 18.5438C6.16436 18.5438 6.6444 18.0637 6.6444 17.4716C6.6444 16.8794 6.16436 16.3994 5.5722 16.3994C4.98004 16.3994 4.5 16.8794 4.5 17.4716C4.5 18.0637 4.98004 18.5438 5.5722 18.5438Z"
+              fill="#8E8E93"
+            />
+          </svg>                
+              </a>
+            </li>
+          </ul>
+              <DropdownSelect
+                selectedValue={sortBy}
+                addtionalParentClass="select-filter list-sort"
+                options={["Sort by (Default)", "Price - Low to High", "Price - High to Low"]}
+                onChange={(selected) => setSortBy(selected)}
+              />
+            </div>
+          </div>
+
+          <div>            
+            {mapFilterMessage && activeView === "map" && (
+              <div style={{ padding: '10px 0 15px 0' }}>
+                <div className="map-filter-message">
+                  <span>{mapFilterMessage}</span>
+                </div>
+              </div>
+            )}
+            
+            {/* Properties Grid with Loading/Error States */}
+            <div className={`tf-grid-layout-2 ${activeView === "list" ? "xl-col-4 lg-col-3 md-col-2 sm-col-1" : "xxl-col-2 sm-col-2"}`}>
+              {isLoading ? (
+                <div className="text-center py-5" style={{ gridColumn: '1 / -1' }}>
+                  <div role="status">
+                    <span className="sr-only">Loading properties...</span>
+                  </div>
+                </div>
+              ) : error ? (
+                <div className="text-center py-5" style={{ gridColumn: '1 / -1' }}>
+                  <div className="alert alert-warning">
+                    <p>Error loading properties: {error.message}</p>
+                    <p>Showing fallback data...</p>
+                  </div>
+                </div>
+              ) : propertiesToShow.length === 0 ? (
+                <div className="text-center py-5" style={{ gridColumn: '1 / -1' }}>
+                  <div className="no-properties-found" style={{ padding: '2rem', textAlign: 'center' }}>
+                    <i className="icon-home" style={{ fontSize: '3rem', color: '#ccc', marginBottom: '1rem' }}></i>
+                    <h5 style={{ marginBottom: '1rem', color: '#666' }}>No Properties Found</h5>
+                    <p style={{ color: '#888', marginBottom: '1.5rem' }}>
+                      {Object.keys(filters).length > 0 
+                        ? `No properties match your current filters.`
+                        : 'No properties are currently available.'
+                      }
+                    </p>
+                    <p style={{ color: '#999', fontSize: '0.9rem' }}>
+                      Try adjusting your search criteria or explore other locations.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                propertiesToShow.map((property) => {
+                  const propertyId = property.PropertyId;
+                  const propertyTitle = property.PropertyTitle;
+                  const propertyImage = getPropertyImage(property);
+                  const propertyLocation = [property.Area, property.City].filter(Boolean).join(', ');
+                  const propertyBeds = property.Bedrooms;
+                  const propertyBaths = property.Bathrooms;
+                  const propertyGarages = property.Garages || property.garages;
+                  const propertyArea = formatArea(property.MinSqFt, property.MaxSqFt);
+                  const propertyPrice = formatPrice(property.MinPrice, property.MaxPrice);
+                  const developerLogo = getDeveloperLogo(property.developer);
+                  const projectLogo = property.project?.ProjectLogo || property.ProjectLogo || '/images/logo/appasamy-logo.png';
+                  
+                  return (
+                    <div className="box-house hover-img" key={propertyId}>
+                      <div className="image-wrap" style={{ height: 180 }}>
+                        <Link href="#" onClick={(e) => {
+                          e.preventDefault();
+                          setSelectedProperty(property);
+                          setIsModalOpen(true);
+                        }}>
+                          <img
+                            className="lazyload"
+                            alt={propertyTitle || 'Property'}
+                            src={propertyImage}
+                            width={600}
+                            height={180}
+                            onError={(e) => {
+                              // Prevent infinite loop by checking if we're already using fallback
+                              if (e.target.src !== window.location.origin + '/images/property/box-image-1.jpg') {
+                                e.target.src = '/images/property/box-image-1.jpg';
+                              }
+                            }}
+                          />
+                        </Link>
+                        
+                        {/* Property Status Badge */}
+                        {property.PropertyStatus && (
+                          <ul className="box-tag flex gap-8">
+                            <li className="flat-tag text-4 bg-main fw-6 text_white">
+                              {property.PropertyStatus}
+                            </li>
+                          </ul>
+                        )}
+                        
+                        {/* Developer Logo & Project Logo */}
+                        <ul className="status flex gap-8">
+                          <li>
+                            <img
+                              src={developerLogo}
+                              alt="Developer Logo"
+                              className="brand-icon"
+                              onError={(e) => {
+                                e.target.src = '/images/logo/appasamy-logo.png';
+                              }}
+                            />
+                          </li>
+                        </ul>
+                        
+                        <div className="list-btn flex gap-8">
+                          <button
+                            type="button"
+                            className="btn-icon find hover-tooltip"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedProperty(property);
+                              setIsModalOpen(true);
+                            }}
+                          >
+                            <i className="icon-find-plus" />
+                            <span className="tooltip">Quick View</span>
+                          </button>
+                        </div>
+                      </div>
+                      
+                      <div className="content">
+                        <p className="title" style={{ fontSize: '15px',fontWeight: '700'}}>
+                          <Link href="#" onClick={(e) => {
+                            e.preventDefault();
+                            setSelectedProperty(property);
+                            setIsModalOpen(true);
+                          }}>
+                            {propertyTitle || 'Untitled Property'}
+                          </Link>
+                        </p>
+                        <p className="text-1  fw-7 mb-8  title-color" style={{ fontSize: '16px',fontWeight: '700'}}>
+                          {propertyPrice || 'Price on request'}
+                        </p>
+                        <p className="location text-1 flex items-center gap-6 mb-12">
+                          <i className="icon-location"  style={{ fontSize: '18px'}}/> 
+                          {propertyLocation}
+                        </p>
+                        
+                        {/* Property Features */}
+                        <ul className="meta-list flex">
+                          {propertyBeds && (
+                            <li className="text-1 flex">
+                              <i className="icon-bed"></i><span>{propertyBeds}</span>
+                            </li>
+                          )}
+                          {propertyBaths && (
+                            <li className="text-1 flex">
+                              <i className="icon-bath"></i><span>{propertyBaths}</span>
+                            </li>
+                          )}
+                          {propertyGarages && (
+                            <li className="text-1 flex">
+                              <i className="icon-garage"></i><span>{propertyGarages}</span>
+                            </li>
+                          )}
+                          {propertyArea && (
+                            <li className="text-1 flex">
+                              <i className="icon-sqft"></i><span>{propertyArea}</span>
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    </div>
+                  );
+                })                
+              )}     
+            </div>
+            
+            {/* Working Pagination */}
+            <div className="wrap-pagination">
+              <p className="text-1">
+                Showing {activePropertiesCount > 0 ? `${startIndex + 1}-${Math.min(endIndex, activePropertiesCount)}` : '0'} of {activePropertiesCount} results.
+              </p>
+              {activeTotalPages > 1 && (
+                <ul className="wg-pagination justify-center">
+                  <li className={`arrow ${currentPage === 1 ? 'disabled' : ''}`}>
+                    <a 
+                      onClick={() => handlePageChange(currentPage - 1)}
+                      disabled={currentPage === 1}
+                      style={{ 
+                        background: 'none', 
+                        border: 'none', 
+                        cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
+                        opacity: currentPage === 1 ? 0.5 : 1
+                      }}
+                    >
+                      <i className="icon-arrow-left" />
+                    </a>
+                  </li>
+                  {getPageNumbers().map((pageNum, index) => (
+                    <li key={index} className={pageNum === currentPage ? 'active' : ''}>
+                      {pageNum === '...' ? (
+                        <span>...</span>
+                      ) : (
+                        <a 
+                          onClick={() => handlePageChange(pageNum)}
+                          style={{ 
+                            border: 'none', 
+                            cursor: 'pointer',
+                            fontWeight: pageNum === currentPage ? 'bold' : 'normal'
+                          }}
+                        >
+                          {pageNum}
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                  <li className={`arrow ${currentPage === activeTotalPages ? 'disabled' : ''}`}>
+                    <a 
+                      onClick={() => handlePageChange(currentPage + 1)}
+                      disabled={currentPage === activeTotalPages}
+                      style={{                       
+                        cursor: currentPage === activeTotalPages ? 'not-allowed' : 'pointer',
+                        opacity: currentPage === activeTotalPages ? 0.5 : 1
+                      }}
+                    >
+                      <i className="icon-arrow-right" />
+                    </a>
+                  </li>
+                </ul>
+              )}
+            </div>
+
+      {activeView === "map" && (
+        <>
+        <div className="mt-5">
+          <small>
+            At Checkdoors.com, we are redefining the way people discover, buy, sell, and rent properties. 
+            As a trusted real estate platform, our mission is to make property search simple, transparent, 
+            and accessible to everyone, whether you're a first-time homebuyer, a seasoned investor, 
+            or someone looking for the perfect rental. At Checkdoors.com, we are redefining the way people 
+            discover, buy, sell, and rent properties. As a trusted real estate platform, our mission is to 
+            make property search simple, transparent, and accessible to everyone, whether you're a first-time 
+            homebuyer, a seasoned investor, or someone looking for the perfect rental.
+          </small>
+        </div>       
+        </>
+        
+      )}          
+             {activeView === "map" && <Footer2 />}          
+          </div>
+        </div>
+      </section>
+          {activeView === "list" && <Footer1 />}
+
+
+    
+      {/* Property Modal */}
+      {selectedProperty && (
+        <PropertyOverlay
+          isOpen={isModalOpen}
+          onClose={() => {
+            setIsModalOpen(false);
+            setSelectedProperty(null);
+          }}
+          property={selectedProperty}
+          searchResults={properties}
+        />
+      )}
+    </>
+  );
+}
+
+function SearchLoadingFallback() {
+  return (
+    <div className="text-center py-2">
+      <div className="spinner-border spinner-border-sm" role="status">
+        <span className="sr-only"></span>
+      </div>
+      <p>Property Loading</p>
+    </div>
+  );
+}
+
+export default function Properties5({ city, purpose, area }) {
+  return (
+    <Suspense fallback={<SearchLoadingFallback />}>
+      <Properties5WithSearchParams city={city} purpose={purpose} area={area} />
+    </Suspense>
+  );
+}
+
+function Properties5WithSearchParams({ city, purpose, area }) {
+  const searchParams = useSearchParams();
+  const [searchLocation, setSearchLocation] = useState(() => {
+    const searchQuery = searchParams.get('search');
+    if (searchQuery) {
+      return decodeURIComponent(searchQuery);
+    }
+    return "";
+  });
+  
+  const [propertyType, setPropertyType] = useState(() => {
+    const propertyTypeFromUrl = searchParams.get('propertyType');
+    return propertyTypeFromUrl || "Property Type";
+  });
+  
+  const [cityFilter, setCityFilter] = useState(() => {
+    const cityFromUrl = searchParams.get('city');
+    return cityFromUrl || "";
+  });
+  
+  const [subCategory, setSubCategory] = useState(() => {
+    const subCategoryFromUrl = searchParams.get('subCategory');
+    return subCategoryFromUrl ? decodeURIComponent(subCategoryFromUrl) : "";
+  });
+  
+  const [selectedBHK, setSelectedBHK] = useState(() => {
+    const bhkFromUrl = searchParams.get('bhk');
+    return bhkFromUrl ? decodeURIComponent(bhkFromUrl) : "";
+  });
+  
+  const [propertyStatus, setPropertyStatus] = useState(() => {
+    const statusFromUrl = searchParams.get('status');
+    return statusFromUrl ? decodeURIComponent(statusFromUrl) : "";
+  });
+  
+  return (
+    <>
+      <SearchParamsHandler 
+        city={city} 
+        purpose={purpose} 
+        area={area} 
+        onSearchLocationChange={setSearchLocation}
+        onPropertyTypeChange={setPropertyType}
+        onCityFilterChange={setCityFilter}
+        onSubCategoryChange={setSubCategory}
+        onBHKChange={setSelectedBHK}
+        onStatusChange={setPropertyStatus}
+      />
+      <Properties5Inner 
+        city={city} 
+        purpose={purpose} 
+        area={area}
+        initialSearchLocation={searchLocation}
+        initialPropertyType={propertyType}
+        initialCityFilter={cityFilter}
+        initialSubCategory={subCategory}
+        initialSelectedBHK={selectedBHK}
+        initialPropertyStatus={propertyStatus}
+      />
+    </>
+  );
+}
