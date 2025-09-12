@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useEffect, useMemo, Suspense, useRef } from "react";
+import React, { useState, useEffect, useMemo, Suspense, useRef, useContext } from "react";
 import Link from "next/link";
 import GoogleMapComponent from "../common/GoogleMapComponent";
 import DropdownSelect from "../common/DropdownSelect";
@@ -14,6 +14,11 @@ import { useBHK } from "@/hooks/useBHK";
 import { getPropertyImage, getDeveloperLogo } from "@/utils/imageUtils";
 import { usePathname } from 'next/navigation';
 import Cities from "../home/Cities";
+import { CompareContext } from "../contexts/CompareContext";
+import { GitCompare, Check } from "lucide-react";
+import CompareBar from "@/components/CompareBar";
+
+
 
 function SearchParamsHandler({ city, purpose, area, onSearchLocationChange, onPropertyTypeChange, onCityFilterChange, onSubCategoryChange, onBHKChange, onStatusChange }) {
   const searchParams = useSearchParams();
@@ -362,6 +367,8 @@ function Properties5Inner({
     }
     return 'Price on request';
   };
+
+const { compareList, addToCompare, removeFromCompare } = useContext(CompareContext);
 
   const formatArea = (minSqFt, maxSqFt) => {
     const formatNumber = (num) => Number(num).toString().replace(/\.0+$/, '');
@@ -853,8 +860,13 @@ const handleMapFilterChange = (filteredProperties) => {
                   const developerLogo = getDeveloperLogo(property.developer);
                   const projectLogo = property.project?.ProjectLogo || property.ProjectLogo || '/images/logo/appasamy-logo.png';
                   
+                  // const isInCompare = compareList.some(p => p.id === property.id);
+                  const isInCompare = compareList.some((p) => p.id === propertyId);
+                  
                   return (
-                    <div className="box-house hover-img" key={propertyId}>
+                    
+                    <div key={propertyId}>
+                         <div className="box-house hover-img">
                       <div className="image-wrap" style={{ height: 180 }}>
                         <Link href="#" onClick={(e) => {
                           e.preventDefault();
@@ -898,6 +910,63 @@ const handleMapFilterChange = (filteredProperties) => {
                             />
                           </li>
                         </ul>
+                        <div className="compare-btn-wrapper" style={{
+                          position: 'absolute',
+                          top: '3%',
+                          left: '29%',
+                          zIndex: 10
+                        }}>
+                          <button
+                            className={`btn-icon compare-btn ${isInCompare ? "active" : ""}`}
+                            onClick={() =>
+                              isInCompare
+                                ? removeFromCompare(propertyId)
+                                : addToCompare({
+                                    id: propertyId,
+                                    name: propertyTitle,
+                                    image: propertyImage,
+                                    location: propertyLocation,
+                                    price: propertyPrice,
+                                    categorytype: property.CategoryName || property.category?.CategoryName || '-',
+                                    CategoryName: property.CategoryName || property.category?.CategoryName || '-',
+                                  })
+                            }
+                            style={{
+                              width: '27px',
+                              height: '26px',
+                              borderRadius: '8px',
+                              backgroundColor: isInCompare ? '#007bff' : 'rgba(255, 255, 255, 0.9)',
+                              color: isInCompare ? '#fff' : '#666',
+                              border: '1px solid rgba(0, 0, 0, 0.1)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              transition: 'all 0.2s ease',
+                              boxShadow: '0 2px 4px rgba(0, 0, 0, 0.1)'
+                            }}
+                            title={isInCompare ? "Remove from comparison" : "Add to comparison"}
+                          >
+                            {isInCompare ? <Check size={14} /> : <GitCompare size={14} />}
+                          </button>
+                        </div>
+                        
+                        {/* <button
+                      className={`btn btn-sm ${isInCompare ? "btn-primary" : "btn-light"}`}
+                      onClick={() =>
+                        isInCompare
+                          ? removeFromCompare(propertyId)
+                          : addToCompare({
+                              id: propertyId,
+                              name: propertyTitle,
+                              image: propertyImage,
+                              location: propertyLocation,
+                              price: propertyPrice,
+                            })
+                      }
+                    >
+                      {isInCompare ? <Check size={16} /> : <GitCompare size={16} />}
+                    </button> */}
                         
                         <div className="list-btn flex gap-8">
                           <button
@@ -958,10 +1027,13 @@ const handleMapFilterChange = (filteredProperties) => {
                         </ul>
                       </div>
                     </div>
+                     <CompareBar />
+                    </div>
                   );
                 })                
               )}     
             </div>
+              {/* <CompareBar /> */}
             
             {/* Working Pagination */}
             <div className="wrap-pagination">
